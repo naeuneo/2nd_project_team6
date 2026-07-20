@@ -46,7 +46,7 @@
 | --- | --- |
 | Must | 데이터 분석, ML 모델 비교, 최종 모델 저장·재로딩, 신규 고객 예측, Streamlit 시연 |
 | Should | 임계값 조정, Feature 해석, 위험도별 고객 대응 전략 |
-| Could | 배치 예측, CSV 다운로드, SHAP 개인별 설명, DL 비교 |
+| Could | ~~배치 예측, CSV 다운로드~~(위험군추출 페이지로 구현 완료), SHAP 개인별 설명, DL 비교 |
 | Won't | 로그인, 얼굴 인증, 별도 React, 복잡한 DB, 과도한 서비스 기능 |
 
 <!-- 이틀 일정에서는 Must를 완료한 다음 Should와 Could를 진행합니다. -->
@@ -270,6 +270,7 @@ Recall만 0.4%p 소폭 트레이드오프이고 나머지 전 지표에서 v2가
 | ⚖️ 모델비교 | v2 자체 검증 여정 1단계 — 후보 7종(CatBoost/LightGBM/XGBoost/RF/KNN/SVM/로지스틱회귀) CV 비교 |
 | 🔧 파라미터비교 | v2 검증 여정 2단계 — Optuna 튜닝 효과, 앙상블 가중치 70개 조합 탐색 |
 | 🎯 임계값보정 | v2 검증 여정 3단계 — 확률보정 방식 비교(raw 채택) + 독립 threshold-holdout 기준 비용행렬 threshold 결정(튜닝 곡선 포함) |
+| 📋 위험군추출 | Kaggle test.csv(정답 없는 신규 고객 110,023명) 또는 업로드한 CSV를 일괄 채점해 상위 K%(비율) 위험군 명단 + 위험등급(저/중/고)을 뽑고 CSV로 다운로드 |
 | 🧩 세그먼트 | 국가/성별/연령대/상품수 기준 Recall·Precision 분해 (기존/v2 나란히 비교) |
 
 > 모델비교·파라미터비교·임계값보정 3개 페이지는 v1 vs v2 head-to-head 비교가 아니라 **v2가 실제로 거친 검증 과정**을 보여줍니다. v1 vs v2 최종 비교 수치는 §5.7과 `artifacts/v2_comparison/`을 참고하세요.
@@ -315,7 +316,8 @@ Recall만 0.4%p 소폭 트레이드오프이고 나머지 전 지표에서 v2가
 ├── docs/                     # (비어있음, .gitkeep)
 ├── data/
 │   ├── raw/
-│   │   └── train.csv
+│   │   ├── train.csv
+│   │   └── test.csv           # Kaggle 봉인 test(정답 없음) — 위험군추출 페이지 기본 데이터
 │   ├── interim/               # (비어있음, .gitkeep)
 │   └── processed/             # (비어있음, .gitkeep)
 ├── notebooks/
@@ -349,7 +351,8 @@ Recall만 0.4%p 소폭 트레이드오프이고 나머지 전 지표에서 v2가
 │       ├── 3_모델비교.py         # v2 검증 여정 1단계
 │       ├── 4_파라미터비교.py     # v2 검증 여정 2단계
 │       ├── 5_임계값보정.py       # v2 검증 여정 3단계
-│       └── 6_세그먼트.py         # 기존/v2 비교
+│       ├── 6_세그먼트.py         # 기존/v2 비교
+│       └── 7_위험군추출.py       # Top-K 배치 예측·CSV 다운로드
 ├── reports/                  # (비어있음, .gitkeep)
 └── tests/                    # (비어있음, .gitkeep)
 ```

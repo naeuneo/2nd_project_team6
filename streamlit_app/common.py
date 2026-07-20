@@ -14,9 +14,13 @@ if str(ROOT) not in sys.path:
 import streamlit as st
 
 from src.data import load_raw_data as _load_raw_data
+from src.data import load_test_data as _load_test_data
+from src.paths import TEST_DATA_PATH
 from src.predict import load_artifact as _load_artifact
+from src.predict import predict_batch as _predict_batch
 from src.predict_v2 import load_v2_artifact as _load_v2_artifact
 from src.predict_v2 import load_v2_metadata as _load_v2_metadata
+from src.predict_v2 import predict_batch_v2 as _predict_batch_v2
 
 
 @st.cache_resource
@@ -37,6 +41,25 @@ def get_v2_metadata():
 @st.cache_data
 def get_raw_data():
     return _load_raw_data()
+
+
+def has_test_data() -> bool:
+    return TEST_DATA_PATH.exists()
+
+
+@st.cache_data
+def get_test_data():
+    return _load_test_data()
+
+
+@st.cache_data(show_spinner="선택한 모델로 이탈확률을 계산하는 중...")
+def batch_predict(df, model_choice: str):
+    """DataFrame(피처 컬럼 포함) + 모델 선택 -> 이탈확률 배열.
+    df 내용과 model_choice가 같으면 캐시를 재사용해, Top-K 비율만 바꿀 때 매번
+    다시 추론하지 않는다."""
+    if model_choice == "v2":
+        return _predict_batch_v2(df, get_v2_artifact())
+    return _predict_batch(df, get_artifact())
 
 
 # ============================================================

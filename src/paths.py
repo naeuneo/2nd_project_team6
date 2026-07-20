@@ -5,6 +5,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 DATA_DIR = ROOT / "data"
 RAW_DATA_PATH = DATA_DIR / "raw" / "train.csv"
+TEST_DATA_PATH = DATA_DIR / "raw" / "test.csv"
 
 MODEL_DIR = ROOT / "models"
 MODEL_PATH = MODEL_DIR / "churn_pipeline.joblib"

@@ -32,3 +32,13 @@ def predict_customer(input_dict, artifact):
     proba = model.predict_proba(row_t)[0, 1]
     shap_values = get_positive_class_shap(explainer.shap_values(row_t))[0]
     return proba, shap_values
+
+
+def predict_batch(df: pd.DataFrame, artifact) -> np.ndarray:
+    """여러 고객(DataFrame) -> 이탈확률 배열. Top-K 위험군 추출처럼 SHAP 없이
+    확률만 대량으로 필요할 때 사용(개별 SHAP 계산은 느려서 배치에는 포함하지 않음)."""
+    pre = artifact["preprocessor"]
+    model = artifact["model"]
+    feature_cols = artifact["feature_cols"]
+    Xt = pre.transform(df[feature_cols])
+    return model.predict_proba(Xt)[:, 1]

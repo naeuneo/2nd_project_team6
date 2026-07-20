@@ -2,7 +2,7 @@
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-from src.paths import RAW_DATA_PATH
+from src.paths import RAW_DATA_PATH, TEST_DATA_PATH
 
 DROP_COLS = ["id", "CustomerId", "Surname"]
 TARGET_COL = "Exited"
@@ -10,6 +10,11 @@ CAT_COLS = ["Geography", "Gender"]
 
 
 def load_raw_data(path=RAW_DATA_PATH):
+    return pd.read_csv(path)
+
+
+def load_test_data(path=TEST_DATA_PATH):
+    """Kaggle 대회 test.csv (정답 Exited 없음) — Top-K 위험군 추출 페이지의 기본 데이터."""
     return pd.read_csv(path)
 
 

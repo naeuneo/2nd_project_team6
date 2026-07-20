@@ -111,3 +111,10 @@ def predict_customer_v2(input_dict: dict, bundle):
     proba = bundle.predict_proba(row)[0, 1]
     shap_values = get_catboost_shap(row, bundle)[0]
     return proba, shap_values
+
+
+def predict_batch_v2(df: pd.DataFrame, bundle) -> np.ndarray:
+    """여러 고객(DataFrame) -> 이탈확률 배열(3개 모델 앙상블 평균). Top-K 위험군
+    추출처럼 SHAP 없이 확률만 대량으로 필요할 때 사용."""
+    X = df[list(bundle.feature_names)]
+    return bundle.predict_proba(X)[:, 1]
