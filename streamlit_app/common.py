@@ -203,6 +203,8 @@ def inject_app_css() -> None:
           .action-card .timing {font-size:.76rem; color:#16806f; font-weight:750;}
           .action-card .action-title {font-weight:750; margin:.2rem 0 .3rem;}
           .action-card .evidence {font-size:.8rem; opacity:.67; margin-top:.4rem;}
+          .action-card .hypothesis {font-size:.86rem; margin:.55rem 0 .35rem;}
+          .action-card .recommendation {font-size:.9rem; line-height:1.55;}
           .workflow-note {font-size:.82rem; opacity:.68; margin:.1rem 0 .8rem;}
           div[data-testid="stDataFrame"] {border:1px solid rgba(128,128,128,.14); border-radius:12px;}
         </style>
@@ -236,12 +238,141 @@ def render_workflow(current: int) -> None:
             st.page_link(path, label=f"{icon} {label}", width="stretch")
 
 
-def _shap_evidence(shap_frame: pd.DataFrame, feature: str) -> str:
-    match = shap_frame[shap_frame["feature"].eq(feature)]
-    if match.empty:
-        return "모델 입력값 기반 확인 항목"
-    value = float(match.iloc[0]["shap_value"])
-    return f"개별 SHAP: 이탈확률 {value * 100:+.1f}%p 기여"
+def _format_feature_value(feature: str, value: object) -> str:
+    """Format one customer value for a human-readable SHAP rationale."""
+
+    if feature == "IsActiveMember":
+        return "활성" if int(value) == 1 else "비활성"
+    if feature == "HasCrCard":
+        return "보유" if int(value) == 1 else "미보유"
+    if feature in {"Balance", "EstimatedSalary"}:
+        return f"{float(value):,.0f}"
+    if feature in {"Age", "Tenure", "NumOfProducts", "CreditScore"}:
+        return f"{int(value):,}"
+    return str(value)
+
+
+def _driver_action(feature: str, value: object) -> dict:
+    """Map a positive local SHAP driver to a reviewable service action."""
+
+    if feature == "IsActiveMember":
+        if int(value) == 0:
+            return {
+                "timing": "상담 · 첫 접점",
+                "title": "비활성 원인 확인",
+                "hypothesis": "최근 이용 감소나 채널 불편이 이탈 신호와 함께 나타났을 가능성이 있습니다.",
+                "description": "최근 이용을 멈춘 이유를 묻고 필요한 알림·혜택·상담 채널을 제안합니다.",
+            }
+        return {
+            "timing": "상담 · 만족도 확인",
+            "title": "활성 고객의 숨은 불편 점검",
+            "hypothesis": "활동 중이더라도 상품 경험이나 비용에 대한 불만이 남아 있을 수 있습니다.",
+            "description": "최근 이용 경험과 불만을 확인하고 해결 가능한 서비스 문제를 기록합니다.",
+        }
+    if feature == "NumOfProducts":
+        if int(value) >= 3:
+            return {
+                "timing": "상담 · 니즈 점검",
+                "title": "상품 포트폴리오 단순화 검토",
+                "hypothesis": "여러 상품의 중복 비용이나 관리 복잡성이 부담일 가능성이 있습니다.",
+                "description": "실제 이용 상품과 불필요한 중복을 확인하고 고객 동의 아래 구성을 단순화합니다.",
+            }
+        return {
+            "timing": "상담 · 니즈 점검",
+            "title": "현재 상품 적합성 확인",
+            "hypothesis": "현재 상품 구성이 고객의 금융 니즈를 충분히 충족하지 못할 가능성이 있습니다.",
+            "description": "상품 만족도와 미충족 니즈를 확인하되 무리한 교차판매는 피합니다.",
+        }
+    if feature == "Balance":
+        if float(value) >= 100_000:
+            return {
+                "timing": "보호 · 고가치 관계",
+                "title": "고액 잔액 고객 경험 점검",
+                "hypothesis": "큰 잔액을 유지하면서 금리·수수료·서비스 기대가 충족되지 않았을 가능성이 있습니다.",
+                "description": "금리·수수료·서비스 만족도를 확인하고 필요하면 전담 상담으로 연결합니다.",
+            }
+        return {
+            "timing": "상담 · 주거래 확인",
+            "title": "잔액 및 주거래 상태 확인",
+            "hypothesis": "잔액 수준이 주거래 이동이나 계좌 활용 변화와 함께 나타났을 가능성이 있습니다.",
+            "description": "최근 잔액 변화와 타 금융기관으로의 주거래 이동 여부를 확인합니다.",
+        }
+    if feature == "Age":
+        return {
+            "timing": "접점 · 채널 설계",
+            "title": "선호 상담 채널 확인",
+            "hypothesis": "해당 연령대에서 관찰된 이용 방식의 차이가 예측에 반영됐을 수 있습니다.",
+            "description": "연령에 따른 불이익 없이 고객이 선호하는 채널과 상담 시간대를 직접 확인합니다.",
+        }
+    if feature == "Geography":
+        return {
+            "timing": "운영 · 지역 경험",
+            "title": "지역 서비스 경험 확인",
+            "hypothesis": "지역별 지점·디지털 채널 경험 차이가 예측에 반영됐을 수 있습니다.",
+            "description": "지역을 차별 기준으로 사용하지 않고 실제 서비스 불편과 접근성만 확인합니다.",
+        }
+    if feature == "Gender":
+        return {
+            "timing": "공정성 · 차등 금지",
+            "title": "개인 상황 중심으로 재확인",
+            "hypothesis": "성별 기여는 집단 차이를 반영할 수 있으며 개인의 이탈 원인으로 단정할 수 없습니다.",
+            "description": "성별로 혜택을 달리하지 말고 고객이 직접 말한 필요와 불편을 기준으로 상담합니다.",
+        }
+    if feature == "Tenure":
+        if int(value) <= 2:
+            return {
+                "timing": "관계 · 초기 정착",
+                "title": "초기 이용 경험 점검",
+                "hypothesis": "거래 초기의 안내 부족이나 기대 불일치가 남아 있을 가능성이 있습니다.",
+                "description": "가입·상품 이용 과정의 불편과 미해결 문의를 확인합니다.",
+            }
+        if int(value) < 7:
+            return {
+                "timing": "관계 · 만족도 확인",
+                "title": "거래 관계 만족도 점검",
+                "hypothesis": "현재 거래기간에 비해 체감 혜택이나 관계 만족도가 낮을 가능성이 있습니다.",
+                "description": "주거래 여부와 상품·서비스 만족도를 확인하고 누적된 불편을 기록합니다.",
+            }
+        return {
+            "timing": "관계 · 장기 고객",
+            "title": "장기 거래 관계 점검",
+            "hypothesis": "장기 이용에 비해 체감 혜택이나 관계 만족도가 낮을 가능성이 있습니다.",
+            "description": "장기 이용 만족도와 누적된 불편을 확인하고 필요한 지원을 검토합니다.",
+        }
+    if feature == "HasCrCard":
+        if int(value) == 0:
+            return {
+                "timing": "상담 · 이용 현황",
+                "title": "카드 미이용 이유 확인",
+                "hypothesis": "카드 니즈 부재 또는 경쟁 금융사 이용이 관계 약화와 함께 나타났을 수 있습니다.",
+                "description": "카드 이용 필요와 경쟁사 이용 여부를 확인하되 가입을 강권하지 않습니다.",
+            }
+        return {
+            "timing": "상담 · 이용 현황",
+            "title": "카드 혜택 만족도 확인",
+            "hypothesis": "카드를 보유했지만 혜택이나 사용 경험이 기대에 못 미쳤을 가능성이 있습니다.",
+            "description": "실제 카드 이용 여부와 혜택 만족도를 확인합니다.",
+        }
+    if feature == "CreditScore":
+        return {
+            "timing": "상담 · 금융 니즈",
+            "title": "신용 관련 서비스 경험 확인",
+            "hypothesis": "신용점수와 결합된 상품 조건이나 금융 니즈가 예측에 반영됐을 수 있습니다.",
+            "description": "신용점수만으로 불이익을 주지 않고 상품 조건과 상담 경험의 불편을 확인합니다.",
+        }
+    if feature == "EstimatedSalary":
+        return {
+            "timing": "상담 · 니즈 확인",
+            "title": "실제 금융 니즈 재확인",
+            "hypothesis": "추정연봉은 실제 소득이나 이탈 이유가 아니며 다른 이용 패턴의 대리 신호일 수 있습니다.",
+            "description": "추정값으로 고객을 단정하지 말고 필요한 금융 서비스와 부담 요인을 직접 확인합니다.",
+        }
+    return {
+        "timing": "상담 · 원인 확인",
+        "title": f"{feature_label(feature)} 관련 경험 확인",
+        "hypothesis": "이 입력값이 다른 이용 특성과 결합해 위험 증가 방향으로 작용했을 수 있습니다.",
+        "description": "모델 신호를 출발점으로 삼아 고객이 실제로 겪은 불편을 확인합니다.",
+    }
 
 
 def build_action_plan(
@@ -253,78 +384,33 @@ def build_action_plan(
     """Translate model evidence into reviewable, non-causal retention actions."""
 
     actions: list[dict] = []
-    if probability >= threshold:
-        actions.append(
-            {
-                "timing": "우선 · 7일 이내",
-                "title": "선제 이탈 상담 대상에 배정",
-                "description": "불편·이용 중단 징후·경쟁사 이동 의향을 먼저 확인하고 상담 결과를 기록합니다.",
-                "evidence": f"예측확률 {format_probability(probability)} ≥ 운영 기준 {format_probability(threshold)}",
-            }
-        )
-    else:
-        actions.append(
-            {
-                "timing": "현재 · 우선순위 제외",
-                "title": "즉시 이탈 개입 불필요",
-                "description": "현재는 우선 관리 기준 미만입니다. 일반 고객관리 주기를 유지하고 주요 이용 상태가 바뀔 때만 다시 평가합니다.",
-                "evidence": f"예측확률 {format_probability(probability)} < 운영 기준 {format_probability(threshold)}",
-            }
-        )
-
     positive = shap_frame[shap_frame["shap_value"] > 0].sort_values(
         "abs_shap", ascending=False
-    )
-    for feature in positive["feature"].tolist():
-        candidate = None
-        if feature == "IsActiveMember" and int(customer[feature]) == 0:
-            candidate = {
-                "timing": "상담 · 첫 접점",
-                "title": "비활성 원인 확인 및 재활성화 제안",
-                "description": "최근 채널 이용 중단 이유를 묻고, 고객이 실제로 필요로 하는 알림·혜택·상담 채널을 제안합니다.",
-            }
-        elif feature == "NumOfProducts":
-            if int(customer[feature]) >= 3:
-                text = "상품 수가 많아 생긴 관리 불편·중복 비용·해지 의향을 확인하고 구성을 단순화합니다."
-            else:
-                text = "현재 상품의 만족도와 미충족 금융 니즈를 확인하되 무리한 교차판매는 피합니다."
-            candidate = {
-                "timing": "상담 · 니즈 점검",
-                "title": "상품 포트폴리오 점검",
-                "description": text,
-            }
-        elif feature == "Balance" and float(customer[feature]) >= 100_000:
-            candidate = {
-                "timing": "보호 · 고가치 관계",
-                "title": "고액 잔액 고객 전담 확인",
-                "description": "수수료·금리·서비스 경험을 확인하고 필요하면 전담 상담으로 연결합니다.",
-            }
-        elif feature == "Age":
-            candidate = {
-                "timing": "접점 · 채널 설계",
-                "title": "연령대에 맞는 상담 채널 선택",
-                "description": "연령 자체를 개입 대상으로 삼지 않고, 선호 채널과 상담 시간대를 확인합니다.",
-            }
-        elif feature == "Geography":
-            candidate = {
-                "timing": "운영 · 지역 경험",
-                "title": "지역별 서비스 불편 확인",
-                "description": "지역을 차별 기준으로 쓰지 않고 지점·채널·언어 등 서비스 경험의 차이를 점검합니다.",
-            }
+    ).head(3)
+    for rank, row in enumerate(positive.itertuples(index=False), start=1):
+        feature = str(row.feature)
+        value = customer[feature]
+        candidate = _driver_action(feature, value)
+        candidate["evidence"] = (
+            f"위험 증가 요인 {rank}위 · {feature_label(feature)} "
+            f"{_format_feature_value(feature, value)} · "
+            f"최종 이탈확률 {float(row.shap_value) * 100:+.1f}%p 기여"
+        )
+        if probability < threshold:
+            candidate["timing"] = "참고 · 우선 개입 아님"
+        actions.append(candidate)
 
-        if candidate and all(a["title"] != candidate["title"] for a in actions):
-            candidate["evidence"] = _shap_evidence(shap_frame, feature)
-            actions.append(candidate)
-        if len(actions) >= 3:
-            break
-
-    if len(actions) < 3:
+    while len(actions) < 3:
         actions.append(
             {
-                "timing": "후속 · 30일",
-                "title": "상담 결과와 위험도 변화 기록",
-                "description": "제안 수락 여부와 이후 활동 변화를 기록해 다음 고객 관리 주기의 근거로 사용합니다.",
-                "evidence": "운영 성과를 쌓기 위한 공통 후속조치",
+                "timing": "모니터링 · 보완",
+                "title": "추가 위험 신호 확인",
+                "hypothesis": "현재 설명에서는 뚜렷한 양(+)의 SHAP 위험 요인이 세 개 미만입니다.",
+                "description": "추가 개입을 단정하지 말고 최근 활동 변화와 상담 이력을 확인합니다.",
+                "evidence": (
+                    f"예측확률 {format_probability(probability)} "
+                    f"{'≥' if probability >= threshold else '<'} 운영 기준 {format_probability(threshold)}"
+                ),
             }
         )
     return actions[:3]
@@ -337,8 +423,9 @@ def render_action_cards(actions: list[dict]) -> None:
             <div class="action-card">
               <div class="timing">{action['timing']}</div>
               <div class="action-title">{action['title']}</div>
-              <div>{action['description']}</div>
-              <div class="evidence">근거 · {action['evidence']}</div>
+              <div class="evidence"><b>예측 근거</b> · {action['evidence']}</div>
+              <div class="hypothesis"><b>확인 가설</b> · {action['hypothesis']}</div>
+              <div class="recommendation"><b>권장 액션</b> · {action['description']}</div>
             </div>
             """,
             unsafe_allow_html=True,

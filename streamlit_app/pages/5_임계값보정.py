@@ -130,10 +130,64 @@ with st.expander("네 가지 운영 전략 한눈에 비교"):
 
 st.divider()
 st.markdown("#### 3. 상담 가능 인원이 제한될 때")
+st.markdown(
+    """
+    **이 화면에서 결정할 수 있는 것**
+
+    - **상담 인력 투입 범위** · 위험도 상위 몇 %까지 관리할지 결정합니다.
+    - **상담 대상의 정확도** · 연락한 고객 중 실제 이탈 고객이 얼마나 포함되는지 확인합니다.
+    - **전체 이탈 고객 포착률** · 실제 이탈 고객 중 몇 %를 상담 대상으로 잡는지 확인합니다.
+    - **효율과 누락의 교환관계** · 상담 정확도를 높일지, 놓치는 이탈 고객을 줄일지 비교합니다.
+    - **Top-K 관리 정책** · 현재 인력 규모에 맞는 위험도 상위 고객 관리 범위를 선택합니다.
+    """
+)
+
 topk = get_topk_metrics().copy()
 topk["관리 상위 비율"] = topk["top_k_rate"] * 100
 topk["Precision"] = topk["precision_at_k"] * 100
 topk["Recall"] = topk["recall_at_k"] * 100
+
+available_rates = topk["관리 상위 비율"].round().astype(int).tolist()
+selected_rate = st.select_slider(
+    "상담 가능한 고객 범위",
+    options=available_rates,
+    value=10,
+    format_func=lambda value: f"위험도 상위 {value}%",
+    help="전체 Test 고객 중 예측 이탈확률이 높은 순서대로 상담할 비율입니다.",
+)
+selected_topk = topk.loc[
+    topk["관리 상위 비율"].round().eq(selected_rate)
+].iloc[0]
+
+selected_count = int(selected_topk["selected"])
+captured_count = int(selected_topk["captured_churners"])
+false_contact_count = int(selected_topk["fp"])
+total_churners = int(selected_topk["total_churners"])
+missed_count = total_churners - captured_count
+
+k1, k2, k3, k4 = st.columns(4)
+k1.metric(
+    "상담 인력 투입 범위",
+    f"{selected_count:,}명",
+    f"전체 고객 상위 {selected_rate}%",
+)
+k2.metric(
+    "상담 대상 중 실제 이탈",
+    f"{captured_count:,}명",
+    f"Precision {selected_topk['precision_at_k']:.1%}",
+)
+k3.metric(
+    "전체 이탈 고객 포착",
+    f"{selected_topk['recall_at_k']:.1%}",
+    f"전체 {total_churners:,}명 중 {captured_count:,}명",
+)
+k4.metric(
+    "놓친 이탈 고객",
+    f"{missed_count:,}명",
+    f"미포착 {1 - selected_topk['recall_at_k']:.1%}",
+    delta_color="inverse",
+)
+
 plot = topk.melt(
     id_vars="관리 상위 비율",
     value_vars=["Precision", "Recall"],
@@ -149,13 +203,35 @@ figure = px.line(
     color_discrete_map={"Precision": "#16685e", "Recall": "#d98e4e"},
     labels={"관리 상위 비율": "위험도 상위 고객을 관리하는 비율(%)", "비율": "성과(%)"},
 )
+figure.add_vline(
+    x=selected_rate,
+    line_dash="dot",
+    line_color="#596579",
+    annotation_text=f"현재 선택 · 상위 {selected_rate}%",
+    annotation_position="top left",
+)
 figure.update_layout(height=390, legend_title_text="", margin=dict(t=10))
 st.plotly_chart(figure, width="stretch")
 
-top10 = topk.loc[topk["top_k_rate"].eq(0.10)].iloc[0]
+if selected_rate <= 10:
+    policy_label = "효율 우선 Top-K 정책"
+    policy_reason = "상담 인력이 적을 때 실제 이탈 가능성이 높은 고객에게 집중하는 선택입니다."
+elif selected_rate <= 20:
+    policy_label = "균형형 Top-K 정책"
+    policy_reason = "상담 정확도와 전체 이탈 고객 포착 범위를 함께 고려하는 선택입니다."
+else:
+    policy_label = "포착 우선 Top-K 정책"
+    policy_reason = "상담 부담이 늘더라도 놓치는 이탈 고객을 줄이는 선택입니다."
+
 st.info(
-    f"상위 10%만 관리하면 Precision은 {top10['precision_at_k']:.1%}, 실제 이탈 고객 포착률은 {top10['recall_at_k']:.1%}, "
-    f"무작위 선정보다 {top10['lift_at_k']:.1f}배 효율적입니다. 상담 인력이 부족할 때 활용할 수 있는 별도 우선순위 정책입니다."
+    f"**{policy_label}** · {policy_reason}\n\n"
+    f"Test 시뮬레이션에서 {selected_count:,}명을 상담하면 실제 이탈 고객 {captured_count:,}명을 포착하고, "
+    f"비이탈 고객 {false_contact_count:,}명도 상담 대상에 포함됩니다. 전체 이탈 고객 중 {missed_count:,}명은 놓치며, "
+    f"무작위 선정 대비 효율은 {selected_topk['lift_at_k']:.1f}배입니다."
+)
+st.caption(
+    "Top-K는 고정 threshold를 바꾸는 기능이 아니라, 상담 인력이 감당할 수 있는 수만큼 예측확률 상위 고객을 선택하는 별도 운영 정책입니다. "
+    "표시된 고객 수는 sealed Test 결과에 기반한 시뮬레이션이며 실제 캠페인 효과를 보장하지 않습니다."
 )
 
 with st.expander("확률 보정과 threshold 선정 근거"):

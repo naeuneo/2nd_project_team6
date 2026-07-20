@@ -211,7 +211,15 @@ with explanation_col:
     figure.update_layout(height=360, margin=dict(l=0, r=10, t=5, b=5))
     st.plotly_chart(figure, width="stretch")
 
-st.markdown("#### 분석 근거에 따른 권장 액션")
+st.markdown(
+    "#### 분석 근거에 따른 권장 액션"
+    if probability >= threshold
+    else "#### 위험 상승 시 확인할 항목"
+)
+st.caption(
+    "위험 증가 방향의 개별 SHAP 상위 3개를 고객 입력값과 연결해 상담 가설과 액션으로 번역했습니다. "
+    "SHAP 기여도는 예측 근거이며 실제 이탈 원인이나 개입 효과를 증명하지 않습니다."
+)
 actions = build_action_plan(
     customer=customer,
     probability=probability,
