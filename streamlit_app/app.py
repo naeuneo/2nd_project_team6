@@ -1,126 +1,112 @@
-"""
-Kaggle Playground S4E1 은행 고객 이탈 위험도 예측 대시보드 — 엔트리 포인트
-- 사이드바 네비게이션(아이콘·섹션 그룹)과 랜딩 화면을 정의한다.
-- 실제 화면 콘텐츠는 pages/ 아래 각 페이지 스크립트에 있다.
-"""
+"""Bank churn decision-support service powered by the fixed v2 ensemble."""
+
 import streamlit as st
 
-from common import get_artifact, get_raw_data, get_v2_metadata, render_model_toggle
-
-st.set_page_config(page_title="은행 이탈 예측 (Playground S4E1)", page_icon="🏦", layout="wide")
-
-st.markdown(
-    """
-    <style>
-        .block-container { padding-top: 2.6rem; max-width: 1200px; }
-        [data-testid="stMetric"] {
-            background: var(--secondary-background-color);
-            border: 1px solid rgba(128,128,128,0.18);
-            border-radius: 12px;
-            padding: 0.9rem 1.1rem 0.7rem;
-        }
-        [data-testid="stMetricLabel"] { font-size: 0.82rem; opacity: 0.7; }
-        .nav-card {
-            border: 1px solid rgba(128,128,128,0.18);
-            border-radius: 14px;
-            padding: 1.05rem 1.25rem;
-            height: 100%;
-            transition: border-color 0.15s ease;
-        }
-        .nav-card:hover { border-color: rgba(128,128,128,0.5); }
-        .nav-card .nav-card-title { font-weight: 700; font-size: 1.02rem; margin-bottom: 0.35rem; }
-        .nav-card .nav-card-desc { font-size: 0.87rem; opacity: 0.75; line-height: 1.45; }
-        a.nav-card-link { text-decoration: none; color: inherit; display: block; height: 100%; }
-        a.nav-card-link:hover { text-decoration: none; }
-    </style>
-    """,
-    unsafe_allow_html=True,
+from common import (
+    MODEL_NAME,
+    POLICY_NAME,
+    format_probability,
+    get_raw_data,
+    get_test_metrics,
+    get_v2_metadata,
+    inject_app_css,
 )
 
 
-def landing():
-    raw_df = get_raw_data()
+st.set_page_config(
+    page_title="은행 고객 이탈 조기경보",
+    page_icon="🏦",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+inject_app_css()
 
-    st.title("🏦 은행 고객 이탈 위험도 예측")
-    st.caption("Kaggle Playground S4E1 · 원본 Churn_Modelling(10,000행)을 딥러닝 생성모델로 증폭한 데이터(165,034행)")
 
-    selected = render_model_toggle()
-    st.caption(
-        "여기서 고른 모델이 **개별진단·현황** 페이지의 실시간 예측·SHAP 설명에 그대로 쓰입니다. "
-        "언제든 이 페이지나 각 화면 상단에서 다시 바꿀 수 있습니다."
+def landing() -> None:
+    metadata = get_v2_metadata()
+    metrics = get_test_metrics()
+    raw = get_raw_data()
+
+    st.markdown(
+        """
+        <section class="hero">
+          <div class="hero-kicker">CUSTOMER RETENTION DECISION SUPPORT</div>
+          <h1>이탈 가능성을 먼저 발견하고, 다음 행동까지 연결합니다</h1>
+          <p>고객별 이탈확률을 계산하는 데서 끝나지 않고, 관리 대상을 선별하고 원인을 설명한 뒤 상담·재활성화·상품 점검으로 이어지는 의사결정을 지원합니다.</p>
+        </section>
+        """,
+        unsafe_allow_html=True,
     )
 
-    if selected == "v2":
-        meta = get_v2_metadata()
-        st.markdown(
-            f"**최종 모델** {meta['model_name']} (데이터 누수 방지 재검증, ROC-AUC 1순위 선정) &nbsp;·&nbsp; "
-            f"**판단 정책** `{meta['policy']}`"
-        )
-    else:
-        artifact = get_artifact()
-        st.markdown(
-            f"**최종 모델** {artifact.get('best_model_name','-')} (Validation F1 기준) &nbsp;·&nbsp; "
-            f"**분할** Train(60%) / Validation(20%) / Test(20%)"
-        )
-
-    st.warning(
-        "⚠️ **데이터 성격**: 실제 관측이 아니라 원본 은행 이탈 데이터를 학습한 생성모델(딥러닝)이 만들어낸 합성 데이터입니다. "
-        "Feature 분포는 원본과 비슷하지만 완전히 동일하지는 않습니다."
+    st.markdown("#### 우리가 해결하려는 문제")
+    st.write(
+        "전체 고객에게 같은 방식으로 연락하면 비용이 커지고, 실제 이탈 고객을 놓치기 쉽습니다. "
+        "이 서비스는 **누구를 먼저 관리할지**, **왜 위험한지**, **어떤 확인부터 시작할지**를 한 흐름으로 제공합니다."
     )
 
-    total = len(raw_df)
-    exited = (raw_df["Exited"] == 1).sum()
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("전체 고객 수", f"{total:,}명")
-    m2.metric("전체 이탈률", f"{exited/total*100:.1f}%")
-    if selected == "v2":
-        meta = get_v2_metadata()
-        m3.metric("판단 threshold", f"{meta['best_threshold']:.4f}")
-        m4.metric("Brier Score", f"{meta['brier_score']:.4f}")
-    else:
-        artifact = get_artifact()
-        m3.metric("판단 threshold", f"{artifact.get('best_threshold', 0.5)}")
-        m4.metric("Brier Score(보정후)", f"{artifact.get('brier_score', 0):.4f}")
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.markdown(
+            '<div class="soft-card"><div class="step">STEP 1</div><div class="title">관리 대상 선별</div><div class="body">고객을 이탈확률 순으로 정렬하고 현재 운영 기준을 넘은 고객을 찾습니다.</div></div>',
+            unsafe_allow_html=True,
+        )
+        st.page_link("pages/2_현황.py", label="관리 대상 보기 →", width="stretch")
+    with c2:
+        st.markdown(
+            '<div class="soft-card"><div class="step">STEP 2</div><div class="title">개별 원인 진단</div><div class="body">최종 3모델 앙상블 SHAP으로 고객별 위험 증가·감소 요인을 설명합니다.</div></div>',
+            unsafe_allow_html=True,
+        )
+        st.page_link("pages/1_개별진단.py", label="고객 진단하기 →", width="stretch")
+    with c3:
+        st.markdown(
+            '<div class="soft-card"><div class="step">STEP 3</div><div class="title">실행 전략 결정</div><div class="body">세그먼트 차이와 개별 근거를 바탕으로 상담·재활성화·상품 점검을 제안합니다.</div></div>',
+            unsafe_allow_html=True,
+        )
+        st.page_link("pages/6_세그먼트.py", label="세그먼트 전략 보기 →", width="stretch")
 
     st.divider()
-    st.markdown("#### 바로가기")
+    st.markdown("#### 고정된 최종 모델")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Test ROC-AUC", f"{metrics['ROC-AUC']:.4f}", help="전체 고객의 이탈 위험 순위를 구분하는 능력")
+    m2.metric("Test PR-AUC", f"{metrics['PR-AUC']:.4f}", help="이탈 고객 탐지에 초점을 둔 순위 성능")
+    m3.metric("Test Brier Score", f"{metrics['Brier']:.4f}", help="예측확률과 실제 결과 사이의 오차. 낮을수록 좋습니다.")
 
-    cards = [
-        ("🔍", "개별진단", "고객 정보를 입력해 이탈 위험도와 SHAP 기반 설명을 확인합니다. (위에서 고른 모델 사용)"),
-        ("📊", "현황", "전체 고객의 이탈 현황과 전역 변수 중요도를 봅니다. (위에서 고른 모델 사용)"),
-        ("⚖️", "모델비교", "7개 후보 모델을 어떻게 비교했는지 봅니다 (1단계)."),
-        ("🔧", "파라미터비교", "튜닝·앙상블 가중치를 어떻게 정했는지 봅니다 (2단계)."),
-        ("🎯", "임계값보정", "확률보정 방식과 threshold 결정 근거를 봅니다 (3단계)."),
-        ("🧩", "세그먼트", "국가·성별·연령대·상품수별 성능 편차를 분해합니다."),
-    ]
-    cols = st.columns(3)
-    for i, (icon, title, desc) in enumerate(cards):
-        with cols[i % 3]:
-            # 카드 제목이 곧 페이지 URL 경로(st.Page의 title 기반 슬러그)와 일치한다.
-            st.markdown(
-                f'<a class="nav-card-link" href="{title}" target="_self">'
-                f'<div class="nav-card"><div class="nav-card-title">{icon} {title}</div>'
-                f'<div class="nav-card-desc">{desc}</div></div></a>',
-                unsafe_allow_html=True,
-            )
-            st.write("")
+    st.markdown(
+        f"""
+        <div class="policy-box">
+          <b>{MODEL_NAME}</b><br>
+          운영 기준은 <b>{POLICY_NAME}</b>이며, 예측확률이 <b>{format_probability(metadata['best_threshold'])}</b> 이상이면 우선 관리 대상으로 분류합니다.
+          이 기준은 이탈 고객을 놓치는 비용이 불필요한 연락보다 크다는 가정에 기반합니다.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    with st.expander("데이터와 서비스 사용 범위"):
+        st.markdown(
+            f"""
+            - 분석 데이터는 Kaggle Playground 은행 이탈 합성 데이터 **{len(raw):,}행**입니다.
+            - 최종 모델은 `CustomerId`, `Surname`, `id`를 제외한 10개 고객 특성을 사용합니다.
+            - 현재 고객 목록은 서비스 흐름을 보여주는 데모입니다. 실제 운영 전에는 최신 고객 데이터와 캠페인 비용을 연결해야 합니다.
+            - 예측과 SHAP은 의사결정을 돕는 연관성 정보이며 인과효과나 자동 의사결정의 근거가 아닙니다.
+            """
+        )
 
 
 pages = {
-    "메인": [st.Page(landing, title="홈", icon="🏠", default=True)],
-    "탐색": [
-        st.Page("pages/1_개별진단.py", title="개별진단", icon="🔍"),
-        st.Page("pages/2_현황.py", title="현황", icon="📊"),
+    "시작": [st.Page(landing, title="서비스 안내", icon="🏠", default=True)],
+    "고객 관리 흐름": [
+        st.Page("pages/2_현황.py", title="관리 대상 선별", icon="📋"),
+        st.Page("pages/1_개별진단.py", title="개별 고객 진단", icon="🔎"),
+        st.Page("pages/6_세그먼트.py", title="세그먼트 전략", icon="🎯"),
     ],
-    "모델 성능": [
-        st.Page("pages/3_모델비교.py", title="모델비교", icon="⚖️"),
-        st.Page("pages/4_파라미터비교.py", title="파라미터비교", icon="🔧"),
-        st.Page("pages/5_임계값보정.py", title="임계값보정", icon="🎯"),
+    "모델 신뢰와 설명": [
+        st.Page("pages/4_파라미터비교.py", title="모델 설명", icon="🧭"),
+        st.Page("pages/5_임계값보정.py", title="성능과 운영 기준", icon="📈"),
     ],
-    "품질 점검": [
-        st.Page("pages/6_세그먼트.py", title="세그먼트", icon="🧩"),
+    "분석 근거": [
+        st.Page("pages/3_모델비교.py", title="분석 과정", icon="🧪"),
     ],
 }
 
-pg = st.navigation(pages)
-pg.run()
+st.navigation(pages).run()

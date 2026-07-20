@@ -1,113 +1,226 @@
-"""고객 정보를 입력해 이탈 위험도와 SHAP 기반 개인별 설명을 진단하는 페이지.
-홈에서 고른 모델(기존/v2)에 따라 예측·SHAP 로직이 분기된다."""
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+"""Step 2 — explain one customer's v2 probability and suggest actions."""
 
-import numpy as np
 import pandas as pd
 import plotly.express as px
-import plotly.graph_objects as go
 import streamlit as st
 
-from common import get_artifact, get_v2_artifact, get_v2_metadata, get_selected_model, render_model_toggle
-from src.features import clean_feature_label
-from src.predict import predict_customer
-from src.predict_v2 import predict_customer_v2
+from common import (
+    build_action_plan,
+    explain_customer,
+    feature_label,
+    format_probability,
+    get_raw_data,
+    get_v2_artifact,
+    get_v2_metadata,
+    page_header,
+    render_action_cards,
+    render_workflow,
+)
 
-artifact = get_artifact()
-cat_cols = artifact["cat_cols"]
-cat_options = artifact["cat_options"]
-medians = artifact["medians"]
 
-st.subheader("🔍 개별 고객 진단 — 고객 정보 입력")
-selected = render_model_toggle()
-st.divider()
+page_header(
+    "CUSTOMER WORKFLOW · STEP 2",
+    "한 고객의 위험 원인과 다음 행동을 확인합니다",
+    "최종 v2 앙상블 확률을 직접 분해한 permutation SHAP으로 왜 관리가 필요한지 설명합니다.",
+)
+render_workflow(2)
 
-with st.form("customer_form"):
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.markdown("**기본 정보**")
-        age = st.slider("나이", 18, 92, 38)
-        gender = st.selectbox("성별", cat_options["Gender"])
-        geography = st.selectbox("국가", cat_options["Geography"])
-        credit_score = st.slider("신용점수", 350, 850, 650)
+raw = get_raw_data()
+bundle = get_v2_artifact()
+metadata = get_v2_metadata()
+threshold = float(metadata["best_threshold"])
+features = list(bundle.feature_names)
 
-    with col2:
-        st.markdown("**거래 정보**")
-        tenure = st.slider("거래기간(년)", 0, 10, 5)
-        balance = st.number_input("계좌잔액", 0.0, 250000.0, 76000.0, step=1000.0)
-        num_products = st.slider("이용 상품 수", 1, 4, 1)
-        has_cr_card = st.selectbox("신용카드 보유", [1, 0], format_func=lambda x: "보유" if x == 1 else "미보유")
+mode = st.radio(
+    "입력 방식",
+    ["고객 목록에서 불러오기", "새 고객 직접 입력"],
+    horizontal=True,
+)
 
-    with col3:
-        st.markdown("**활동성 & 소득**")
-        is_active = st.selectbox("활동 회원 여부", [1, 0], format_func=lambda x: "활동" if x == 1 else "비활동")
-        estimated_salary = st.number_input("추정 연봉", 0.0, 200000.0, 100000.0, step=1000.0)
+selected_customer_id = int(
+    st.session_state.get("diagnosis_customer_id", int(raw["id"].iloc[0]))
+)
+if mode == "고객 목록에서 불러오기":
+    if "diagnosis_customer_id_widget" not in st.session_state:
+        st.session_state["diagnosis_customer_id_widget"] = selected_customer_id
+    selected_customer_id = int(
+        st.number_input(
+            "고객 ID",
+            min_value=int(raw["id"].min()),
+            max_value=int(raw["id"].max()),
+            step=1,
+            key="diagnosis_customer_id_widget",
+        )
+    )
+    match = raw[raw["id"].eq(selected_customer_id)]
+    if match.empty:
+        st.error("해당 고객 ID를 찾을 수 없습니다.")
+        st.stop()
+    defaults = match.iloc[0].to_dict()
+    st.caption("관리 목록에서 선택한 고객 정보를 불러왔습니다. 필요하면 값을 수정한 뒤 다시 진단할 수 있습니다.")
+else:
+    defaults = {feature: raw[feature].median() for feature in features if feature not in ["Geography", "Gender"]}
+    defaults.update(
+        {
+            "Geography": raw["Geography"].mode().iloc[0],
+            "Gender": raw["Gender"].mode().iloc[0],
+        }
+    )
 
-    submitted = st.form_submit_button("이탈 위험도 진단하기", use_container_width=True)
+geography_options = sorted(raw["Geography"].dropna().unique().tolist())
+gender_options = sorted(raw["Gender"].dropna().unique().tolist())
+
+with st.form("v2_customer_diagnosis"):
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**고객 기본 정보**")
+        age = st.slider("연령", 18, 92, int(defaults["Age"]))
+        gender = st.selectbox(
+            "성별", gender_options, index=gender_options.index(str(defaults["Gender"]))
+        )
+        geography = st.selectbox(
+            "지역",
+            geography_options,
+            index=geography_options.index(str(defaults["Geography"])),
+        )
+        credit_score = st.slider(
+            "신용점수", 350, 850, int(defaults["CreditScore"])
+        )
+        tenure = st.slider("거래기간(년)", 0, 10, int(defaults["Tenure"]))
+    with right:
+        st.markdown("**이용 및 재무 정보**")
+        balance = st.number_input(
+            "계좌잔액", 0.0, 250_000.0, float(defaults["Balance"]), step=1_000.0
+        )
+        num_products = st.slider(
+            "이용상품 수", 1, 4, int(defaults["NumOfProducts"])
+        )
+        has_card = st.selectbox(
+            "신용카드 보유",
+            [1, 0],
+            index=0 if int(defaults["HasCrCard"]) == 1 else 1,
+            format_func=lambda value: "보유" if value == 1 else "미보유",
+        )
+        is_active = st.selectbox(
+            "활성회원 여부",
+            [1, 0],
+            index=0 if int(defaults["IsActiveMember"]) == 1 else 1,
+            format_func=lambda value: "활성" if value == 1 else "비활성",
+        )
+        salary = st.number_input(
+            "추정연봉",
+            0.0,
+            250_000.0,
+            float(defaults["EstimatedSalary"]),
+            step=1_000.0,
+        )
+
+    submitted = st.form_submit_button(
+        "v2 모델로 진단하기", type="primary", width="stretch"
+    )
 
 if submitted:
-    base = dict(medians)
-    base.update({c: cat_options[c][0] for c in cat_cols})
-    base.update({
-        "CreditScore": credit_score, "Geography": geography, "Gender": gender, "Age": age,
-        "Tenure": tenure, "Balance": balance, "NumOfProducts": num_products,
-        "HasCrCard": has_cr_card, "IsActiveMember": is_active, "EstimatedSalary": estimated_salary,
-    })
+    customer = {
+        "CreditScore": credit_score,
+        "Geography": geography,
+        "Gender": gender,
+        "Age": age,
+        "Tenure": tenure,
+        "Balance": balance,
+        "NumOfProducts": num_products,
+        "HasCrCard": has_card,
+        "IsActiveMember": is_active,
+        "EstimatedSalary": salary,
+    }
+    request_mode = "existing" if mode == "고객 목록에서 불러오기" else "manual"
+    request_customer_id = selected_customer_id if request_mode == "existing" else None
+    st.session_state["diagnosis_request"] = {
+        "mode": request_mode,
+        "customer_id": request_customer_id,
+        "customer": customer,
+    }
+    if request_customer_id is not None:
+        st.session_state["diagnosis_customer_id"] = request_customer_id
 
-    if selected == "v2":
-        v2_bundle = get_v2_artifact()
-        v2_meta = get_v2_metadata()
-        proba, shap_values = predict_customer_v2(base, v2_bundle)
-        feat_names = list(v2_bundle.feature_names)
-        best_th = v2_meta["best_threshold"]
-        threshold_caption = (
-            f"판단 기준(threshold)={best_th:.4f} · 비용행렬(FN:FP={v2_meta['fn_cost']}:{v2_meta['fp_cost']}) 기반 결정"
-            f"(기존 모델과 동일 방식, v2 자체 독립 threshold-holdout에서 계산) — SHAP 설명은 대표 모델 CatBoost 기준(예측 확률은 3개 모델 평균)"
-        )
+request = st.session_state.get("diagnosis_request")
+expected_mode = "existing" if mode == "고객 목록에서 불러오기" else "manual"
+request_matches_screen = (
+    request is not None
+    and request.get("mode") == expected_mode
+    and (
+        expected_mode == "manual"
+        or int(request.get("customer_id", -1)) == selected_customer_id
+    )
+)
+if not request_matches_screen:
+    st.info("고객 정보를 확인한 뒤 ‘v2 모델로 진단하기’를 눌러주세요.")
+    st.stop()
+
+customer = request["customer"]
+diagnosed_customer_id = request.get("customer_id")
+items = tuple((feature, customer[feature]) for feature in features)
+with st.spinner("최종 앙상블 확률과 고객별 SHAP을 계산하고 있습니다."):
+    explanation = explain_customer(items)
+
+probability = float(explanation["prediction"])
+base_value = float(explanation["base_value"])
+shap_frame = explanation["shap"].copy()
+shap_frame["label"] = shap_frame["feature"].map(feature_label)
+
+st.divider()
+if diagnosed_customer_id is None:
+    st.markdown("#### 진단 결과 · 직접 입력 고객")
+else:
+    st.markdown(f"#### 진단 결과 · 고객 ID {int(diagnosed_customer_id)}")
+st.caption("아래 확률과 SHAP은 위에 표시된 고객의 현재 입력값을 기준으로 계산했습니다.")
+status_col, explanation_col = st.columns([0.85, 1.45])
+with status_col:
+    if probability >= threshold:
+        st.error("우선 관리 대상")
     else:
-        proba, shap_values = predict_customer(base, artifact)
-        feat_names = artifact["feature_names"]
-        best_th = artifact.get("best_threshold", 0.5)
-        threshold_caption = f"판단 기준(threshold)={best_th} · 비용행렬(FN:FP={artifact.get('fn_cost',3)}:{artifact.get('fp_cost',1)}) 기반 결정 — '임계값·보정' 페이지 참고"
+        st.success("우선 관리 대상 아님")
+    st.metric("예측 이탈확률", format_probability(probability))
+    st.progress(
+        min(max(probability, 0.0), 1.0),
+        text=f"운영 기준 {format_probability(threshold)}",
+    )
+    delta = probability - threshold
+    st.write(
+        f"운영 기준보다 **{abs(delta) * 100:.1f}%p {'높습니다' if delta >= 0 else '낮습니다'}**."
+    )
+    st.caption(
+        f"SHAP 기준확률 {format_probability(base_value)} · 재구성 오차 {explanation['additivity_error']:.2e}"
+    )
 
-    st.divider()
-    res_col1, res_col2 = st.columns([1, 2])
-    with res_col1:
-        mid_th = best_th * 0.6  # 중위험 경계는 최적 threshold의 60% 지점으로 설정
-        if proba >= best_th:
-            st.error(f"### 🚨 이탈 위험도: {proba*100:.1f}%")
-        elif proba >= mid_th:
-            st.warning(f"### ⚠️ 이탈 위험도: {proba*100:.1f}%")
-        else:
-            st.success(f"### ✅ 이탈 위험도: {proba*100:.1f}%")
-        st.caption(threshold_caption)
+with explanation_col:
+    st.markdown("#### 이 고객의 주요 위험 요인")
+    top = shap_frame.head(7).sort_values("shap_value")
+    top["기여도(%p)"] = top["shap_value"] * 100
+    top["방향"] = top["shap_value"].map(
+        lambda value: "위험 증가" if value > 0 else "위험 감소"
+    )
+    figure = px.bar(
+        top,
+        x="기여도(%p)",
+        y="label",
+        orientation="h",
+        color="방향",
+        color_discrete_map={"위험 증가": "#d95d52", "위험 감소": "#2f8f78"},
+        labels={"label": "", "기여도(%p)": "최종 이탈확률 기여(%p)"},
+    )
+    figure.update_layout(height=360, margin=dict(l=0, r=10, t=5, b=5))
+    st.plotly_chart(figure, width="stretch")
 
-        fig_gauge = go.Figure(go.Indicator(
-            mode="gauge+number", value=proba * 100, number={'suffix': "%"},
-            gauge={'axis': {'range': [0, 100]},
-                   'bar': {'color': "darkred" if proba >= best_th else ("orange" if proba >= mid_th else "green")},
-                   'steps': [{'range': [0, mid_th*100], 'color': "#d4f4dd"},
-                             {'range': [mid_th*100, best_th*100], 'color': "#fff3cd"},
-                             {'range': [best_th*100, 100], 'color': "#f8d7da"}]},
-        ))
-        fig_gauge.update_layout(height=250, margin=dict(l=20, r=20, t=20, b=20))
-        st.plotly_chart(fig_gauge, use_container_width=True)
+st.markdown("#### 분석 근거에 따른 권장 액션")
+actions = build_action_plan(
+    customer=customer,
+    probability=probability,
+    threshold=threshold,
+    shap_frame=shap_frame,
+)
+render_action_cards(actions)
 
-    with res_col2:
-        st.markdown("#### 🔎 SHAP 기반 개인별 설명")
-        shap_df = pd.DataFrame({"feature": feat_names, "shap": shap_values})
-        shap_df["abs_shap"] = shap_df["shap"].abs()
-        shap_df = shap_df.sort_values("abs_shap", ascending=False).head(8)
-
-        shap_df["label"] = shap_df["feature"].apply(clean_feature_label)
-        shap_df["direction"] = np.where(shap_df["shap"] > 0, "위험 ↑", "위험 ↓")
-        shap_df = shap_df.sort_values("shap")
-
-        fig = px.bar(shap_df, x="shap", y="label", orientation="h", color="direction",
-                    color_discrete_map={"위험 ↑": "#e74c3c", "위험 ↓": "#2ecc71"},
-                    labels={"shap": "이탈 위험도에 대한 기여도", "label": ""})
-        fig.update_layout(height=350, margin=dict(l=10, r=10, t=10, b=10))
-        st.plotly_chart(fig, use_container_width=True)
-        st.caption("⚠️ SHAP 기여도는 상관관계 기반이며 인과관계가 아닙니다. 또한 이 모델은 합성 데이터로 학습되었습니다.")
+st.warning(
+    "SHAP은 예측 근거의 방향과 크기를 설명하지만 인과효과를 증명하지 않습니다. "
+    "권장 액션은 고객에게 불이익을 주는 자동 결정이 아니라 상담 시 확인할 출발점입니다."
+)
